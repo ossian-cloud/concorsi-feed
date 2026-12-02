@@ -360,6 +360,10 @@ def gu_deadline_note(c):
     return f"<br><small>({why}. La data e l'ora ufficiali sono nel bando)</small>"
 
 
+HOLIDAY_NOTE = ("<br><small>Giorno festivo: molti bandi dicono che in questo caso il termine passa al primo giorno non festivo, "
+                "ma non l'ho trovato scritto nel testo in Gazzetta. Verifica nel bando.</small>")
+
+
 GU_PAGE_NOTE = ("Questo concorso è pubblicato nella Gazzetta Ufficiale, 4ª serie speciale, e non risulta tra i concorsi di inPA che leggo (il confronto è automatico: qualche doppione può sfuggire). "
                 "Qui c'è solo il sommario della Gazzetta (testo non autentico, riprodotto gratuitamente): requisiti, "
                 "modalità e scadenza ufficiale sono nel bando, che trovi in Gazzetta o sul sito dell'ente.")
@@ -1110,7 +1114,8 @@ def job_posting(c, url):
 
 
 # <title> only (lists and feeds keep them): the default contract, and "disciplina di" in front of a medical discipline
-TITLE_FILLER = re.compile(r",?\s*[–-]?\s*\ba tempo (?:pieno )?(?:ed? )?indeterminato(?:,? (?:e |ed )?(?:a tempo )?pieno)?\b", re.I)
+# not when part time follows: "due posti a tempo indeterminato e parziale" lost its "a tempo indeterminato" (2 Dec 2026 audit)
+TITLE_FILLER = re.compile(r",?\s*[–-]?\s*\ba tempo (?:pieno )?(?:ed? )?indeterminato(?:,? (?:e |ed )?(?:a tempo )?pieno)?\b(?!,?\s+(?:e|ed)\s+(?:a tempo )?parziale)", re.I)
 TITLE_DISCIPLINE = re.compile(r",?\s*[–-]?\s*\b(?:(?:per|nella|della|in) (?:la )?)?disciplina\b:?\s*(?:di\s+|in\s+)?", re.I)
 # one post: the count is in the description; plural counts stay
 TITLE_ONE_POST = re.compile(r"(?<=: )(?:n\.\s?1|un|uno|una|1)\s+(?:\(uno\)\s+)?posto\s+(?:(?:nel|con) (?:il )?profilo(?: professionale)? )?(?:di|da)\s+", re.I)
@@ -1215,6 +1220,9 @@ def call_page(c, today, now, region_pages, profile_pages, province_pages, note="
     facts = "\n".join(f"<tr><th>{k}</th><td>{e(v)}</td></tr>" for k, v in rows if v)
     if valid_closes(c):
         when = "" if closed or not countdown(c, today) else f" ({countdown(c, today)})"
+        if is_gu(c) and not closed and not c.get("closes_rolled_from") and gu._holiday(dt.date.fromisoformat(c["closes"][:10])):
+            when = f" ({WEEKDAY[dt.date.fromisoformat(c['closes'][:10]).weekday()]})"  # GU prints Sunday dates (2 Dec 2026 audit)
+            when += HOLIDAY_NOTE
         at = (f"<b>{day(c['closes'])}{' alle ' + c['closes'][11:] if c.get('closes_hour_text') else ''}</b>{when}{gu_deadline_note(c)}"
               if is_gu(c) else f"<b>{day(c['closes'])} alle {c['closes'][11:]}</b>{when}")
         facts += f"\n<tr><th>Scadenza</th><td>{at}{FAR_NOTE if far_deadline(c) else ""}</td></tr>"
