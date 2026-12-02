@@ -1203,6 +1203,14 @@ def title_notes(calls, now, job=True):
     return notes
 
 
+def midnight_note(c):
+    """inPA's "15/12 alle 00:00" reads as the 15th, but the last day is the 14th (2 Dec 2026 audit)."""
+    if c["closes"][11:16] != "00:00":
+        return ""
+    before = (dt.date.fromisoformat(c["closes"][:10]) - dt.timedelta(days=1)).isoformat()
+    return f"<br><small>(cioè la mezzanotte tra il {day(before)} e il {day(c['closes'])}: l'ultimo giorno per la domanda è il {day(before)})</small>"
+
+
 def call_page(c, today, now, region_pages, profile_pages, province_pages, note="", near=(), pair_pages=()):
     """Full HTML of one call page."""
     e = html.escape
@@ -1224,7 +1232,7 @@ def call_page(c, today, now, region_pages, profile_pages, province_pages, note="
             when = f" ({WEEKDAY[dt.date.fromisoformat(c['closes'][:10]).weekday()]})"  # GU prints Sunday dates (2 Dec 2026 audit)
             when += HOLIDAY_NOTE
         at = (f"<b>{day(c['closes'])}{' alle ' + c['closes'][11:] if c.get('closes_hour_text') else ''}</b>{when}{gu_deadline_note(c)}"
-              if is_gu(c) else f"<b>{day(c['closes'])} alle {c['closes'][11:]}</b>{when}")
+              if is_gu(c) else f"<b>{day(c['closes'])} alle {c['closes'][11:]}</b>{when}{midnight_note(c)}")
         facts += f"\n<tr><th>Scadenza</th><td>{at}{FAR_NOTE if far_deadline(c) else ""}</td></tr>"
     else:
         facts += "\n<tr><th>Scadenza</th><td>non indicata: controlla la scheda ufficiale</td></tr>"
