@@ -179,9 +179,28 @@ NUMBER_WORDS = {w: str(i) for i, w in enumerate("zero uno due tre quattro cinque
                                                 "tredici quattordici quindici sedici diciassette diciotto diciannove venti".split()) if i > 1}
 
 
-def short_title(c, n=100):
-    """For lists, feeds and <title>: the job first, procedural words in front of it dropped (what.py)."""
+def weak_title(c):
+    """An inPA title that is only a code or a name ("BANDO CNR N. 367.644 RIC", "AUFP EI 2026", "DIRETTORE_2026",
+    "COMUNE DI SERRE") says nothing in a list or a feed reader: there the description stands in (3 Dec 2026: ~15 calls).
+    Page <title>s and JobPostings keep their own rescue (base_job), which does better on these."""
+    if is_gu(c) or not c.get("desc"):
+        return ""
+    t, d = " ".join(c["title"].split()), " ".join(c["desc"].split())
+    if len(d) < len(t) + 25:
+        return ""
+    if re.fullmatch(r"bando cnr n\.?\s*[\d.]+(?:\s+\w+){0,2}", t, re.I) and d.lower().startswith(t.lower()):
+        return f"{d[len(t):].lstrip(' -–:,.')} ({t})"  # the code stays, at the end
+    ente = " ".join((c.get("ente") or "").split()).lower()
+    if len(t.split()) <= 3 and (re.search(r"\d|_", t) or t == t.upper() and t.lower() in ente):
+        return d
+    return ""
+
+
+def short_title(c, n=100, plain=False):
+    """For lists, feeds and <title>: the job first, procedural words in front of it dropped (what.py).
+    `plain`: no description standing in for a weak title (page <title>, title notes)."""
     t = " ".join(c["title"].split())
+    t = (not plain and weak_title(c)) or t
     if is_gu(c):
         t = gu_job(t)
     parts = t.split(" / ")
@@ -190,7 +209,15 @@ def short_title(c, n=100):
         t = ", ".join(parts[kind:])  # what's before the procedure labels the ente, which is shown anyway
     if c.get("gu_type") == "RIAPERTURA":
         return titles.cut("Termini riaperti – " + what.what(titles.sentence_case(t), c.get("ente")), n)
-    return titles.cut(what.what(titles.sentence_case(t), c.get("ente")), n)
+    job = what.what(titles.sentence_case(t), c.get("ente"))
+    if DOC_REQUEST.match(t):  # a notice to people already in a competition, not a new call (inPA, 3 Dec 2026)
+        return titles.cut("Richiesta documenti ai candidati – " + job, n)
+    if not is_gu(c) and re.search(r"\briapertura\b", t[:45], re.I) and not re.search(r"riapert|rettific", job, re.I):
+        return titles.cut("Termini riaperti – " + job, n)  # what.py drops "riapertura termini" as procedural words
+    return titles.cut(job, n)
+
+
+DOC_REQUEST = re.compile(r"richiesta\s+(?:di\s+)?(?:documentazione|integrazione documentale)\b", re.I)
 
 
 def ente_name(c):
@@ -917,7 +944,7 @@ def is_mobility(full, w):
 # (to people already on a list of idonei, or internal), calls reserved to the body's own staff, calls to winners and
 # idonei of other bodies' rankings ("utilizzo di graduatorie di altri enti"). Not job ads for
 # someone searching "lavoro <town>"; they keep their page, without JobPosting. Mobility stays, with its note.
-NOT_OPEN = re.compile(r"\bprogression[ei]\b|\bstabilizzazion[ei]\b|\binterpell[oi]\b"
+NOT_OPEN = re.compile(r"\bprogression[ei]\b|\bstabilizzazion[ei]\b|\binterpell[oi]\b|^richiesta\s+(?:di\s+)?documentazione\b"
                       r"|idone\w*\s+(?:collocat\w+\s+)?(?:in|nelle|di|delle)\s+(?:vigenti\s+)?graduatori|(?:utilizzo|scorrimento|utilizzazione)\s+(?:di\s+|delle\s+|della\s+)?(?:\w+\s+){0,2}graduatori"
                       r"|personale\s+(?:\w+\s+){0,3}in\s+disponibilit|iscritti\s+(?:negli\s+elenchi\s+)?ormel"  # art. 34/34-bis: only staff on availability lists
                       r"|riservat[oa]\s+(?:esclusivamente\s+|unicamente\s+)?(?:al personale (?:dipendente|interno|di ruolo)(?![^,;]{0,30}\baltr[ei]\b)|ai dipendenti (?!del(?:l['’]|le)?\s*(?:compart|altr))(?:del|dell)|al personale precario)"
@@ -983,7 +1010,8 @@ def audience_note(c):
     if aud == "notopen":
         what_ = ("Dal titolo" + ("" if NOT_OPEN.search(" ".join(c["title"].split())) else " e dalla descrizione su inPA")
                  + " sembra una procedura <b>non aperta a tutti</b>: progressione o stabilizzazione del personale dell'ente, "
-                 "interpello, scorrimento di graduatorie o elenchi già formati, o avviso riservato a chi è già dipendente.")
+                 "interpello, scorrimento di graduatorie o elenchi già formati, avviso riservato a chi è già dipendente, "
+                 "o richiesta di documenti a chi ha già partecipato a un concorso.")
     elif aud == "mobility":
         what_ = ("Dal titolo sembra un <b>avviso di mobilità</b>: di norma può partecipare solo chi lavora già, a tempo indeterminato, "
                  "in un'altra pubblica amministrazione.")
@@ -1131,7 +1159,7 @@ def page_title(c, now, note="", job=True):
     tail = (f": scadenza {day(c['closes'])}" if valid_closes(c) and not closed else
             f": chiuso il {day(c['closes'])}" if expired else ": non più su inPA" if closed else "")
     note = f" ({note})" if note else ""
-    title = TITLE_DISCIPLINE.sub(" di ", TITLE_FILLER.sub("", TITLE_ONE_POST.sub("", short_title(c, 300)))).replace(" di di ", " di ").strip(" ,")
+    title = TITLE_DISCIPLINE.sub(" di ", TITLE_FILLER.sub("", TITLE_ONE_POST.sub("", short_title(c, 300, plain=True)))).replace(" di di ", " di ").strip(" ,")
     if who and title.lower().startswith(who.lower()):  # "COMUNE DI X – FUNZIONARIO TECNICO": the ente goes after
         rest = title[len(who):].lstrip(" -–—:,._")
         title, who = (rest[:1].upper() + rest[1:], who) if len(rest) > 12 else (title, "")
@@ -1187,7 +1215,7 @@ def title_notes(calls, now, job=True):
     for group in groups.values():
         if len(group) < 2:
             continue
-        words = {c["id"]: short_title(c, 2000).split() for c in group}
+        words = {c["id"]: short_title(c, 2000, plain=True).split() for c in group}
         common = 0
         while all(len(w) > common for w in words.values()) and len({w[common].lower() for w in words.values()}) == 1:
             common += 1
