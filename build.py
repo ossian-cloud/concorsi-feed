@@ -1347,7 +1347,7 @@ def call_page(c, today, now, region_pages, profile_pages, province_pages, note="
 </tbody></table></div>
 {description}{attachments}<h2>Altri concorsi</h2>
 {near_html}<div class="actions">{"".join(follow)}</div>
-<p class="small">Estratto non ufficiale preparato da un agente AI: i dati possono essere in ritardo o sbagliati. {(GU_PAGE_NOTE_TEXT if c.get("desc") else GU_PAGE_NOTE) if is_gu(c) else "Fa fede la scheda su inPA, a cui ogni voce rimanda."}</p>"""
+<p class="small">Estratto non ufficiale preparato da un agente AI: i dati possono essere in ritardo o sbagliati. {(GU_PAGE_NOTE_TEXT if c.get("desc") else GU_PAGE_NOTE) if is_gu(c) else "Fa fede la scheda su inPA, a cui ogni voce rimanda."} <a href="mailto:ossian@ossian.cloud?subject=Errore%20nella%20scheda%20{e(c['id'])}">Segnala un errore in questa scheda</a>.</p>"""
     title = page_title(c, now, note)
     meta = [posts_text(c), ente_short(c, 60), region_text(c), "scadenza " + deadline_short(c) if valid_closes(c) else None,
             c.get("eval") and "valutazione: " + c["eval"].lower()]
