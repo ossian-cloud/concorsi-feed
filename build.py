@@ -1694,20 +1694,32 @@ def pair_link(name, key, pair_pages, prefix):
     return f"{prefix}profilo/{name}/{key}.html" if f"{name}/{key}" in pair_pages else f"{prefix}profilo/{name}.html#{key}"
 
 
+PAIRS_SEEN = os.path.join(HERE, "data", "pair-pages-seen.json")  # every "<name>/<region>" page ever written
+
+
 def write_pair_pages(outdir, psets, when):
     """profilo/<name>/<region>.html for every profession or education level with PAIR_MIN open calls in a region
-    (not the national group: nobody searches for it by place). Returns the "<name>/<region>" keys written."""
+    (not the national group: nobody searches for it by place). Returns the "<name>/<region>" keys written.
+    A pair that once had a page keeps it when it drops below PAIR_MIN (people and search engines have the URL;
+    without this it went 404 and came back, ~4 people a week met the dead end): noindex, not in the sitemap,
+    not linked from other pages, listing what is open (maybe nothing) and pointing to the region and profession."""
     e = html.escape
     written = []
+    try:
+        seen = set(json.load(open(PAIRS_SEEN, encoding="utf-8")))
+    except (OSError, ValueError):
+        seen = set()
     for key, (label, sel) in psets.items():
         name = key[len("profilo-"):]
         level = name in studio.LABEL
         for r in [slug(x) for x in REGIONS]:
             rsel = [c for c in sel if r in keys_of(c)]
-            if len(rsel) < PAIR_MIN:
-                continue
             rlab = label_of(r)
             head = f"{PAIR_HEAD[name]} {in_region(r)}"
+            if len(rsel) < PAIR_MIN:
+                if f"{name}/{r}" in seen:
+                    write_thin_pair(outdir, name, r, label, head, rlab, rsel, when)
+                continue
             note = (f'{LEVEL_NOTE} <a href="../../info.html#titolo-di-studio">Come lo stimo</a>.' if level else
                     WHO_NOTE[name].replace("../", "../../") if name in WHO else
                     HOURS_NOTE.replace("../", "../../") if name in HOURS else
@@ -1726,7 +1738,28 @@ def write_pair_pages(outdir, psets, when):
                       f"{plural(len(rsel), 'concorso aperto', 'concorsi aperti')} {SU} {studio.PHRASE[name] if level else HOURS_PHRASE[name] if name in HOURS else WHO_PHRASE[name] if name in WHO else 'per ' + label.lower()} {in_region(r)}. Scadenze, feed e calendario, nuovi bandi ogni giorno.",
                       body, "./", 2, f'\n<link rel="alternate" type="application/atom+xml" title="Concorsi pubblici · {e(label)} · {e(rlab)}" href="../../{e(q)}">')
             written.append(f"{name}/{r}")
+    seen |= set(written)
+    with open(PAIRS_SEEN + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(sorted(seen), f, indent=0)
+    os.replace(PAIRS_SEEN + ".tmp", PAIRS_SEEN)
     return written
+
+
+def write_thin_pair(outdir, name, r, label, head, rlab, rsel, when):
+    """A profession×region page that had PAIR_MIN open calls once and has fewer now (see write_pair_pages)."""
+    e = html.escape
+    lead = (f"{plural(len(rsel), 'concorso aperto', 'concorsi aperti')} {SU}, dalla scadenza più vicina" if rsel
+            else f"In questo momento nessun concorso aperto {SU}")
+    body = f"""{layout.crumbs([(f"profilo/{name}.html", label), ("", rlab)], 2)}
+<h1>{e(head)}</h1>
+<p class="lead">{lead}. Aggiornato il {when}.</p>
+<p>{"Sono pochi: guarda anche" if rsel else "Guarda"} <a href="../../regione/{r}.html">tutti i concorsi {e(in_region(r))}</a> o <a href="../{name}.html">{e(label.lower())} in tutta Italia</a>,
+oppure ricevi i nuovi con il <a href="../../{e(custom(name, r))}">feed</a>. <a href="../../info.html#professioni">Come riconosco il gruppo</a>.</p>
+{items_html(rsel, "../../", empty="Nessun concorso aperto al momento.") if rsel else ""}"""
+    os.makedirs(os.path.join(outdir, "profilo", name), exist_ok=True)
+    emit_page(outdir, f"profilo/{name}/{r}.html", f"{head}: {plural(len(rsel), 'aperto', 'aperti') if rsel else 'nessuno aperto'}",
+              f"{head}: pochi o nessun concorso aperto ora. Tutti i concorsi {in_region(r)} e il feed.",
+              body, "./", 2, '\n<meta name="robots" content="noindex">')
 
 
 def town_of(c):
