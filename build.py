@@ -1149,9 +1149,14 @@ TITLE_DISCIPLINE = re.compile(r",?\s*[–-]?\s*\b(?:(?:per|nella|della|in) (?:la
 TITLE_ONE_POST = re.compile(r"(?<=: )(?:n\.\s?1|un|uno|una|1)\s+(?:\(uno\)\s+)?posto\s+(?:(?:nel|con) (?:il )?profilo(?: professionale)? )?(?:di|da)\s+", re.I)
 
 
-def page_title(c, now, note="", job=True):
+# "a tempo determinato", not "indeterminato" nor "personale a tempo indeterminato e determinato" (a body's staff)
+FIXED_TERM = r"(?<!indeterminato e )(?<!indeterminato ed )(?<!indeterminato o )(?<!in)\bdeterminato\b"
+
+
+def page_title(c, now, note="", job=True, qual=True):
     """<title>: the job first (Google shows about 60 characters), the ente when there is room, the deadline.
-    `note` tells apart calls whose titles would collide."""
+    `note` tells apart calls whose titles would collide. `qual=False`: without the mobility / contract qualifiers
+    (title_notes groups on that, so that the notes in lists and titles stay what they were)."""
     closed = c["_closed"]
     who = ente_brief(c)
     who = who if len(who) <= 34 else ""
@@ -1178,22 +1183,37 @@ def page_title(c, now, note="", job=True):
         bare, said = "", None
     # what a searcher filters on, when the cut drops it (4 Nov 2026 audit: 3 of 6 part-time, 3 of 8 reserved lost it)
     extra = []
-    if hours_of(c) and not re.search(r"part.?time|parzial", titles.cut(title, max(36, 64 - len(note))), re.I):
-        extra.append("part-time")
     aud = c.get("_aud", audience(c))
+    seen = titles.cut(title, max(36, 64 - len(note)))
+    if qual and aud == "mobility" and not re.search(r"mobilit", seen, re.I):  # the "Mobilità:" prefix is only added when the job is cut (14 Dec 2026 audit)
+        extra.append("mobilità")
+    if hours_of(c) and not re.search(r"part.?time|parzial", seen, re.I):
+        extra.append("part-time")
+    if qual and re.search(FIXED_TERM, full, re.I) and not re.search(r"(?<!in)determinat", seen, re.I):  # fixed-term: "a tempo determinato" cut away
+        extra.append("tempo determinato")
+    if qual and extra:  # the extras shorten the cut, which can lose a qualifier the longer cut still had ("a tempo determinato tempo parziale")
+        seen = titles.cut(title, max(36, 64 - len(note) - len(", " + ", ".join(extra))))
+        for q, need, rx in (("mobilità", aud == "mobility", r"mobilit"), ("part-time", bool(hours_of(c)), r"part.?time|parzial"),
+                            ("tempo determinato", bool(re.search(FIXED_TERM, full, re.I)), r"(?<!in)determinat")):
+            if need and q not in extra and not re.search(rx, seen, re.I):
+                extra.append(q)
     if (aud == "reserved" or aud == "mobility" and is_reserved(full)) and not re.search(r"riserv", titles.cut(title, max(36, 64 - len(note))), re.I):
         extra.append("riservato disabili" if l68_groups(" ".join(c["title"].split())) == ["art1"] else "riservato categorie protette")
     elif aud == "students" and not re.search(r"student", titles.cut(title, max(36, 64 - len(note))), re.I):
         extra.append("per studenti")
     elif said and aud != "mobility" and not re.search(r"riserv", title, re.I):
         extra.append("riservato")
+    if who and "tempo determinato" in extra:  # the contract only where the ente still fits: "lavoro <town>" (14 Dec 2026)
+        ex = ", " + ", ".join(extra)
+        if len(titles.cut(title, max(36, 64 - len(note) - len(ex))) + ex) + len(note) + len(who) > 84:
+            extra.remove("tempo determinato")
     extra = ", " + ", ".join(extra) if extra else ""
     plain, title = titles.cut(title, max(36, 64 - len(note))), titles.cut(title, max(36, 64 - len(note) - len(extra))) + extra
     if who and len(title) + len(note) + len(who) > 84 >= len(plain) + len(note) + len(who):  # the ente wins: "lavoro <town>"
         short = bare and titles.cut(bare, max(36, 64 - len(note) - len(extra))) + extra  # but first a bare "Concorso:" goes
         if short and len(short) + len(note) + len(who) <= 84:
             title = short
-        elif "riservat" not in extra:  # who may apply beats who hires: the ente goes below
+        elif "riservat" not in extra and "mobilità" not in extra:  # who may apply beats who hires: the ente goes below (mobilità: 14 Dec 2026 audit)
             title = plain
     # the note's shorter cut can turn the title into the job, which may already say the note: "Istruttore contabile (Contabile)"
     if len(note) > 6 and re.search(r"\b" + re.escape(note[2:-1].rstrip("…").lower()) + r"\b", title.lower()):
@@ -1206,12 +1226,12 @@ def page_title(c, now, note="", job=True):
 NOTE_TAIL = re.compile(r"(?:\s+(?:area|profilo|e|ed|di|da|a|il|la|per|presso|con|in|del|della|dello|dei|degli|delle)|[\s,.;:–—-]+)+$", re.I)
 
 
-def title_notes(calls, now, job=True):
+def title_notes(calls, now, job=True, qual=True):
     """Calls whose <title> would be identical (eight research grants of one university, cut before their code)
     get the first words where their full title differs from the others in the group."""
     groups, notes = {}, {}
     for c in calls:
-        groups.setdefault(page_title(c, now, job=job), []).append(c)
+        groups.setdefault(page_title(c, now, job=job, qual=qual), []).append(c)
     for group in groups.values():
         if len(group) < 2:
             continue
@@ -2516,7 +2536,7 @@ def main(outdir):
     global FRESH
     FRESH = ((today - dt.timedelta(days=FRESH_DAYS - 1)).isoformat(), today.isoformat())
     open_, kept = classify(calls, now)
-    for k, note in title_notes(kept, now, job=False).items():  # in lists
+    for k, note in title_notes(kept, now, job=False, qual=False).items():  # in lists
         calls[k]["_note"] = note
     for k, note in title_notes(kept, now).items():  # in page titles, which lead with the job when the list title doesn't name it
         calls[k]["_pnote"] = note
